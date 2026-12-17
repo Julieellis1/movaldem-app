@@ -112,12 +112,13 @@
 
   /* ---------------- WordPress REST client (live mode) ---------------- */
   async function wp(path, opts = {}) {
+    const { timeoutMs, ...fetchOpts } = opts;
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs || 30000);
     try {
       const res = await fetch(CFG.WP_JSON + path, {
         signal: ctrl.signal,
-        ...opts,
+        ...fetchOpts,
         headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
       });
       if (!res.ok) {
@@ -211,6 +212,16 @@
   /* ---------------- Public API ---------------- */
   const Api = {
     get useMock() { return CFG.USE_MOCK; },
+
+    /* Server-controlled app status: maintenance switch, update prompt
+       and general popup (Settings > Movaldem App in WordPress). This
+       endpoint always responds, even while maintenance blocks every
+       other /movaldem/v1 route with a 503. Short timeout so a dead
+       server never hangs the splash; callers fail open on error. */
+    async appStatus() {
+      if (CFG.USE_MOCK) return null;
+      return wp("/movaldem/v1/app-status", { timeoutMs: 8000 });
+    },
 
     /* --- session --- */
     session() {

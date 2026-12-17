@@ -38,6 +38,142 @@
     topLoader.setAttribute("aria-hidden", "true");
   }
 
+  /* ---------------- app status gate ----------------
+     Server-controlled maintenance screen, update prompt and general
+     popup, from GET /movaldem/v1/app-status (WordPress Settings >
+     Movaldem App). Checked once on startup and again from the
+     maintenance screen's Try Again button. Priority: maintenance,
+     then forced update, then dismissible update popup, then general
+     popup. Fail open: if the check itself fails, startup continues
+     as before and the load-error screen handles a dead API. */
+  const FALLBACK_VERSION_CODE = 7; // keep in step with build.gradle versionCode
+  const LS_UPDATE_SEEN = "movaldem.updateSeenVersionCode";
+  const LS_POPUP_SEEN = "movaldem.popupSeenId";
+  let appGate = null; // { kind: "maintenance"|"forced-update", title, message, url }
+  let statusCheckPromise = null;
+
+  const escHtml = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const statusTruthy = (v) => v === true || v === 1 || v === "1" || v === "true";
+  function safeHttpUrl(url, fallback) {
+    const u = String(url || "").trim();
+    return /^https?:\/\//i.test(u) ? u : (fallback || "");
+  }
+
+  async function currentVersionCode() {
+    try {
+      const info = await window.Capacitor?.Plugins?.App?.getInfo?.();
+      const code = parseInt(info && info.build, 10);
+      if (code > 0) return code;
+    } catch { /* browser preview or plugin unavailable */ }
+    return FALLBACK_VERSION_CODE;
+  }
+
+  /* Decide what a status payload means for this build. Returns
+     { gate, modal }: gate is a full screen that blocks the app,
+     modal is a dismissible popup. At most one of them is set. */
+  function evaluateAppStatus(status, current) {
+    const none = { gate: null, modal: null };
+    if (!status || typeof status !== "object") return none;
+
+    const m = status.maintenance || {};
+    if (statusTruthy(m.enabled)) {
+      return { gate: { kind: "maintenance", title: m.title, message: m.message }, modal: null };
+    }
+
+    const u = status.update || {};
+    const latest = parseInt(u.latest_version_code, 10) || 0;
+    const min = parseInt(u.min_version_code, 10) || 0;
+    const updateUrl = safeHttpUrl(u.url, "https://movaldem.com/app");
+    const updateTitle = u.title || "Update Available";
+    const updateMessage = u.message ||
+      ("A new version of the Movaldem app" + (u.latest_version_name ? " (" + u.latest_version_name + ")" : "") + " is available.");
+    if (current < min || (statusTruthy(u.force) && latest > 0 && current < latest)) {
+      return { gate: { kind: "forced-update", title: u.title || "Update Required", message: updateMessage, url: updateUrl }, modal: null };
+    }
+    if (latest > 0 && current < latest) {
+      let seen = "";
+      try { seen = localStorage.getItem(LS_UPDATE_SEEN) || ""; } catch {}
+      if (seen !== String(latest)) {
+        return { gate: null, modal: { kind: "update", title: updateTitle, message: updateMessage, url: updateUrl, latest } };
+      }
+      /* Already shown for this version: fall through so a general
+         popup is not buried until the member updates. */
+    }
+
+    const p = status.popup || {};
+    if (statusTruthy(p.enabled) && p.id !== undefined && p.id !== null && String(p.id) !== "") {
+      let seen = "";
+      try { seen = localStorage.getItem(LS_POPUP_SEEN) || ""; } catch {}
+      if (seen !== String(p.id)) {
+        return { gate: null, modal: {
+          kind: "popup", id: String(p.id), title: p.title || "Movaldem",
+          message: p.message || "", buttonText: p.button_text || "",
+          buttonUrl: safeHttpUrl(p.button_url, ""),
+        } };
+      }
+    }
+    return none;
+  }
+
+  /* Fetch and evaluate app-status. Concurrent callers share one
+     request; pass force=true to recheck (maintenance Try Again). */
+  function checkAppStatus(force) {
+    if (statusCheckPromise && !force) return statusCheckPromise;
+    statusCheckPromise = (async () => {
+      let result = { gate: null, modal: null };
+      try {
+        const status = await Api.appStatus();
+        result = evaluateAppStatus(status, await currentVersionCode());
+      } catch { /* fail open: normal startup, load-error screen covers a dead API */ }
+      appGate = result.gate;
+      return result;
+    })();
+    return statusCheckPromise;
+  }
+
+  /* Dismissible update / general popup, in the confirm-card style.
+     Marked as seen the moment it is shown, so it appears once per
+     version code (update) or once per popup id (general). */
+  function showStatusModal(modal) {
+    if (!modal || document.querySelector(".status-modal-wrap")) return;
+    try {
+      if (modal.kind === "update") localStorage.setItem(LS_UPDATE_SEEN, String(modal.latest));
+      if (modal.kind === "popup") localStorage.setItem(LS_POPUP_SEEN, modal.id);
+    } catch {}
+    const wrap = document.createElement("div");
+    wrap.className = "confirm-wrap status-modal-wrap";
+    const primary = modal.kind === "update"
+      ? `<a class="btn btn-gold" href="${escHtml(modal.url)}" target="_blank" rel="noopener" data-status-primary>Update Now</a>`
+      : (modal.buttonUrl
+        ? `<a class="btn btn-gold" href="${escHtml(modal.buttonUrl)}" target="_blank" rel="noopener" data-status-primary>${escHtml(modal.buttonText || "Open")}</a>`
+        : "");
+    const dismissLabel = modal.kind === "update" ? "Later" : "Close";
+    wrap.innerHTML = `
+      <div class="confirm-card">
+        <img class="status-modal-logo" src="assets/logo.png" alt="Movaldem logo" onerror="this.style.display='none'"/>
+        <b>${escHtml(modal.title)}</b>
+        <p class="gate-msg">${escHtml(modal.message)}</p>
+        <div class="confirm-actions">
+          ${primary}
+          <button class="btn ${primary ? "btn-ghost" : "btn-gold"}" data-status-dismiss>${dismissLabel}</button>
+        </div>
+      </div>`;
+    const close = () => wrap.remove();
+    wrap.querySelector("[data-status-dismiss]").onclick = close;
+    const primaryEl = wrap.querySelector("[data-status-primary]");
+    if (primaryEl) primaryEl.addEventListener("click", () => setTimeout(close, 300));
+    wrap.addEventListener("click", (e) => { if (e.target === wrap) close(); });
+    document.body.appendChild(wrap);
+  }
+
+  /* Startup check, run alongside the splash so it never hangs it.
+     A gate replaces whatever is on screen; a modal overlays it. */
+  async function runStartupStatusCheck() {
+    const result = await checkAppStatus();
+    if (appGate) { render(); return; }
+    if (result.modal) showStatusModal(result.modal);
+  }
+
   /* ---------------- data ---------------- */
   async function loadData() {
     if (data) return data;
@@ -319,6 +455,21 @@
   }
 
   async function render() {
+    /* Maintenance / forced-update gate wins over every route, logged
+       in or not, and never clears the session. */
+    if (appGate) {
+      clearInterval(quizTimer);
+      splashTimers.forEach((t) => { clearTimeout(t); clearInterval(t); });
+      splashTimers = [];
+      tabbar.classList.add("hidden");
+      hideTopLoader();
+      screen.innerHTML = appGate.kind === "maintenance"
+        ? S.maintenance(appGate.title, appGate.message)
+        : S.forcedUpdate(appGate.title, appGate.message, appGate.url);
+      screen.scrollTop = 0;
+      return;
+    }
+
     const route = currentRoute();
     const session = Api.session();
 
@@ -644,6 +795,19 @@
     if (e.target.closest("#radio-play") || e.target.closest("#mp-toggle")) { toggleRadio(); return; }
     if (e.target.closest("#mp-close")) { stopRadio(); return; }
     if (e.target.closest("[data-retry-load]")) { data = null; render(); return; }
+    const maintRetry = e.target.closest("[data-maintenance-retry]");
+    if (maintRetry) {
+      if (maintRetry.disabled) return;
+      maintRetry.disabled = true;
+      maintRetry.innerHTML = '<span class="btn-spin"></span> Checking...';
+      const result = await checkAppStatus(true);
+      if (appGate) { render(); return; }
+      /* Cleared: drop any stale data and continue into the app. */
+      data = null;
+      render();
+      if (result.modal) showStatusModal(result.modal);
+      return;
+    }
     if (e.target.closest("#logout-btn")) { Api.logout(); location.hash = "#/splash"; return; }
     const psw = e.target.closest("[data-push-toggle]");
     if (psw) {
@@ -1045,6 +1209,13 @@
       const AppPlugin = window.Capacitor?.Plugins?.App;
       if (!AppPlugin) return;
       AppPlugin.addListener("backButton", async () => {
+        /* On a maintenance / forced-update gate there is nowhere to
+           go back to: offer exit instead of bouncing to home. */
+        if (appGate) {
+          const yes = await confirmDialog("Exit app?", "Do you want to exit the app?", "Exit");
+          if (yes) AppPlugin.exitApp();
+          return;
+        }
         const route = (location.hash || "#/splash").replace(/^#\//, "");
         const base = route.split("/")[0];
         // On home (or auth screens): ask before exiting. Anywhere else: go home first.
@@ -1099,6 +1270,7 @@
   }).observe(screen, { childList: true });
 
   window.addEventListener("hashchange", render);
+  runStartupStatusCheck();
   initPush();
   initBackButton();
   // If a session already exists at startup, make sure the cached FCM token

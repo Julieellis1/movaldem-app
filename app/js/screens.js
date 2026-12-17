@@ -940,5 +940,38 @@
     </div>`;
   }
 
-  window.Screens = { splash, welcome, login, registerRole, registerForm, loading, loadError, notifyScreen, adminVerse, adminDevotion, DEPARTMENTS, canPostCatalog, home, events, quiz, quizPlay, quizResult, gallery, catalogs, catalogDetail, catalogComposer, notifications, notifDetail, devotionDetail, devotionsList, profile, contactChurch, appUpload };
+  /* Full-screen maintenance gate. Shown from the server app-status
+     check whether the member is logged in or not; the session is
+     never cleared. Try Again rechecks app-status (see app.js). */
+  function maintenance(title, message) {
+    return `
+    <div class="auth-wrap">
+      <div class="auth-card" style="text-align:center">
+        <img src="assets/logo.png" alt="Movaldem logo" class="auth-logo" onerror="this.style.display='none'"/>
+        <p class="full" style="margin-bottom:.4rem">MOVALDEM APP</p>
+        <h2 style="margin:.2rem 0 .5rem">${esc(title || "Temporarily Unavailable")}</h2>
+        <p class="sub gate-msg">${esc(message || "An automatic background update is going on and the app will be inaccessible for the period. Please try logging in again later.")}</p>
+        <button class="btn btn-gold" data-maintenance-retry style="margin-top:1.2rem"><span class="material-symbols-outlined">refresh</span>Try Again</button>
+      </div>
+    </div>`;
+  }
+
+  /* Full-screen forced update gate. No dismiss: the member must
+     install the newer build. The button follows the app's existing
+     external-link pattern (target=_blank anchor, as on WhatsApp and
+     sermon links), so Android opens it in the browser. */
+  function forcedUpdate(title, message, url) {
+    return `
+    <div class="auth-wrap">
+      <div class="auth-card" style="text-align:center">
+        <img src="assets/logo.png" alt="Movaldem logo" class="auth-logo" onerror="this.style.display='none'"/>
+        <p class="full" style="margin-bottom:.4rem">MOVALDEM APP</p>
+        <h2 style="margin:.2rem 0 .5rem">${esc(title || "Update Required")}</h2>
+        <p class="sub gate-msg">${esc(message || "A new version of the Movaldem app is available. Please update to continue.")}</p>
+        <a class="btn btn-gold" href="${esc(url)}" target="_blank" rel="noopener" style="margin-top:1.2rem"><span class="material-symbols-outlined">system_update</span>Update Now</a>
+      </div>
+    </div>`;
+  }
+
+  window.Screens = { splash, welcome, login, registerRole, registerForm, loading, loadError, maintenance, forcedUpdate, notifyScreen, adminVerse, adminDevotion, DEPARTMENTS, canPostCatalog, home, events, quiz, quizPlay, quizResult, gallery, catalogs, catalogDetail, catalogComposer, notifications, notifDetail, devotionDetail, devotionsList, profile, contactChurch, appUpload };
 })();

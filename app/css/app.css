@@ -373,6 +373,12 @@ body{
 .confirm-actions .btn{flex:1}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 
+/* maintenance / forced-update gate message: keep the admin's line breaks */
+.gate-msg{white-space:pre-line;line-height:1.6}
+/* server popup (update prompt / general announcement) inside confirm-card */
+.status-modal-logo{width:56px;height:56px;object-fit:contain;margin-bottom:.6rem}
+.confirm-card p.gate-msg{white-space:pre-line}
+
 /* pull-to-refresh indicator */
 #ptr-ind{position:fixed;top:calc(var(--safe-t, 0px) + 10px);left:50%;z-index:55;
   width:42px;height:42px;border-radius:50%;background:var(--evergreen);color:#fff;
